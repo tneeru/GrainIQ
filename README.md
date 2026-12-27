@@ -7,14 +7,14 @@ GrainIQ is a turmeric wholesale-deal prototype for the Guntur/Warangal-to-Kanpur
 - Historical source- and destination-market prices are **LLM estimates, not fetched or verified market records**. Models can invent values. The five-year comparisons are not evidence that those prices actually traded.
 - Weather is fetched from the Open-Meteo forecast API and is clearly identified as **non-IMD**. Check the provider's current terms; commercial usage may require a separate license. It is short-range weather context, not a turmeric crop-yield or crop-suitability model. If weather is unavailable, the report marks it unknown and makes no weather-based adjustment.
 - Recommendations and weather interpretation are unvalidated, very-low-confidence decision support. Verify current quotes and market prices with suppliers and official mandi sources; do not use the report as the sole basis for a purchase.
-- Ollama is the default LLM provider and runs locally. If you choose a hosted provider, the deal details are sent to that provider. No API keys are stored in the repository.
+- Ollama is the default, no-cloud provider. To use a hosted model, configure it explicitly; hosted providers receive deal details. Optional `auto` selection uses a single configured hosted key and refuses to choose if multiple keys are present. No API keys are stored in the repository.
 - Generated model output is written to a temporary file for validation and removed when analysis finishes. It is not persisted by the app.
 
 ## Run locally
 
 Requires Python 3.10 or newer. The app itself has no third-party Python dependencies.
 
-Install [Ollama](https://ollama.com/), then download the default model:
+For a local Ollama setup, install [Ollama](https://ollama.com/) and download the default model:
 
 ```bash
 ollama pull llama3.1:8b
@@ -30,9 +30,20 @@ Open <http://127.0.0.1:8000>. The UI currently supports turmeric, Guntur or Wara
 
 On Windows, `.\run-windows.ps1` starts the app after Python is installed. Start Ollama separately.
 
+### Run app and Ollama in Docker
+
+With Docker installed and running:
+
+```bash
+docker compose up --build -d
+docker compose exec ollama ollama pull llama3.1:8b
+```
+
+Then open <http://127.0.0.1:8000>. The app and Ollama share a private Docker network; the model is stored in a persistent Docker volume.
+
 ## LLM providers
 
-Ollama is the no-cloud default. Set `GRAINIQ_LLM_PROVIDER` to `ollama`, `openai`, `anthropic`, or `gemini`. Hosted providers require their own API key in the environment:
+Set `GRAINIQ_LLM_PROVIDER` to `auto`, `ollama`, `openai`, `anthropic`, or `gemini`. Hosted providers require their own API key in the environment:
 
 ```bash
 GRAINIQ_LLM_PROVIDER=openai
@@ -66,3 +77,13 @@ python -m unittest discover -s tests -v
 ```
 
 The older `/api/v1/purchase-analyses/from-csv` endpoint remains available for manually uploaded market, weather, and trade exports. It is separate from the LLM-estimate workflow.
+
+## Invite-only hosted beta
+
+`render.yaml` and `Dockerfile` provide a Render Blueprint deployment. The blueprint configures Gemini as the hosted LLM provider and prompts for `GEMINI_API_KEY` and `GRAINIQ_ACCESS_TOKEN`; enter both as provider-managed secrets, not in GitHub files. Generate a high-entropy invite code with:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Share that code only with invited users. The analysis API requires it as a bearer token; the browser prompts for it and keeps it in memory only. The `/healthz` endpoint is available to the hosting provider. Render's free tier may sleep when idle; production uptime or higher model usage may require paid hosting/provider plans. Deployment still requires your Render account and your own LLM API key.

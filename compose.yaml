@@ -1,0 +1,20 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama-data:/root/.ollama
+
+  grainiq:
+    build: .
+    depends_on:
+      - ollama
+    environment:
+      GRAINIQ_LLM_PROVIDER: ollama
+      GRAINIQ_OLLAMA_URL: http://ollama:11434
+      GRAINIQ_HOST: 0.0.0.0
+      PORT: 8000
+    ports:
+      - "127.0.0.1:8000:8000"
+
+volumes:
+  ollama-data:

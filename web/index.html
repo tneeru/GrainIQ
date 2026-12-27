@@ -44,6 +44,19 @@
     </form>
 
     <section id="result" aria-live="polite" hidden></section>
+    <dialog id="access-dialog">
+      <form id="access-form">
+        <h2>Invite code required</h2>
+        <label>
+          Access code
+          <input id="access-code" type="password" autocomplete="off" required>
+        </label>
+        <div class="dialog-actions">
+          <button type="submit">Continue</button>
+          <button type="button" id="cancel-access" class="secondary">Cancel</button>
+        </div>
+      </form>
+    </dialog>
     <footer>
       LLM: configured on the server. Weather: Open-Meteo (non-IMD), when available and subject to its usage terms.
       No uploaded or generated analysis is retained after the request.

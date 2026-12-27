@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: grainiq-beta
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    envVars:
+      - key: GRAINIQ_HOST
+        value: 0.0.0.0
+      - key: GRAINIQ_REQUIRE_AUTH
+        value: "true"
+      - key: GRAINIQ_ACCESS_TOKEN
+        sync: false
+      - key: GRAINIQ_LLM_PROVIDER
+        value: gemini
+      - key: GEMINI_API_KEY
+        sync: false

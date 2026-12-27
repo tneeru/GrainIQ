@@ -144,6 +144,25 @@ class LlmAnalysisTests(unittest.TestCase):
                 self.assertEqual(actual_provider, provider)
                 self.assertEqual(content, "{}")
 
+    def test_auto_selects_one_hosted_provider_without_ambiguity(self):
+        response = {"candidates": [{"content": {"parts": [{"text": "{}"}]}}]}
+        with patch.dict(os.environ, {
+            "GRAINIQ_LLM_PROVIDER": "auto",
+            "GEMINI_API_KEY": "test",
+        }, clear=True):
+            with patch.object(llm_analysis, "_http_json", return_value=response):
+                provider, _model, content = llm_analysis._generate_with_provider("prompt")
+        self.assertEqual(provider, "gemini")
+        self.assertEqual(content, "{}")
+
+        with patch.dict(os.environ, {
+            "GRAINIQ_LLM_PROVIDER": "auto",
+            "GEMINI_API_KEY": "test",
+            "OPENAI_API_KEY": "test",
+        }, clear=True):
+            with self.assertRaisesRegex(LLMAnalysisError, "Multiple hosted LLM keys"):
+                llm_analysis._generate_with_provider("prompt")
+
     def test_parses_non_imd_weather_forecast(self):
         weather_payload = {
             "daily": {

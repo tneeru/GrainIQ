@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import math
 import os
@@ -365,6 +366,12 @@ class GrainIQHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path == "/healthz":
+            self._send_json(200, {
+                "status": "ok",
+                "llm_provider": os.environ.get("GRAINIQ_LLM_PROVIDER", "ollama"),
+            })
+            return
         if parsed.path == "/api/v1/market-summary":
             origin = parse_qs(parsed.query).get("origin_market_id", ["GUNTUR"])[0].upper()
             try:
@@ -393,8 +400,26 @@ class GrainIQHandler(BaseHTTPRequestHandler):
         }:
             self.send_error(404)
             return
+        if os.environ.get("GRAINIQ_REQUIRE_AUTH", "").strip().lower() in {"1", "true", "yes"}:
+            expected_token = os.environ.get("GRAINIQ_ACCESS_TOKEN", "")
+            if len(expected_token) < 32:
+                self._send_json(503, {
+                    "error": "Invite-code authentication is required but GRAINIQ_ACCESS_TOKEN is not configured with at least 32 characters."
+                })
+                return
+            scheme, separator, provided_token = self.headers.get("Authorization", "").partition(" ")
+            if (
+                scheme.lower() != "bearer"
+                or not separator
+                or not hmac.compare_digest(provided_token, expected_token)
+            ):
+                self._send_json(401, {"error": "A valid invite code is required."})
+                return
         try:
-            length = int(self.headers.get("Content-Length", "0"))
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError as error:
+                raise InputError("Request body must have a valid Content-Length header.") from error
             max_length = 16 * 1024 * 1024
             if length <= 0 or length > max_length:
                 raise InputError("Request body must be between 1 byte and 16 MB.")
@@ -451,8 +476,11 @@ class GrainIQHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    host = "127.0.0.1"
-    port = 8000
+    auth_required = os.environ.get("GRAINIQ_REQUIRE_AUTH", "").strip().lower() in {"1", "true", "yes"}
+    if auth_required and len(os.environ.get("GRAINIQ_ACCESS_TOKEN", "")) < 32:
+        raise RuntimeError("GRAINIQ_ACCESS_TOKEN must contain at least 32 characters when authentication is enabled.")
+    host = os.environ.get("GRAINIQ_HOST", "127.0.0.1")
+    port = int(os.environ.get("PORT", "8000"))
     print(f"GrainIQ demo running at http://{host}:{port}")
     ThreadingHTTPServer((host, port), GrainIQHandler).serve_forever()
 

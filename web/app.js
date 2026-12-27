@@ -1,6 +1,8 @@
 const form = document.querySelector("#analysis-form");
 const status = document.querySelector("#status");
 const result = document.querySelector("#result");
+const accessDialog = document.querySelector("#access-dialog");
+let inviteCode = "";
 
 document.querySelector("#quote-date").value = new Date().toISOString().slice(0, 10);
 
@@ -75,6 +77,39 @@ function renderReport(report) {
   report.limitations.forEach((limitation) => addText(result, "p", limitation, "result-meta"));
 }
 
+function requestInviteCode() {
+  return new Promise((resolve) => {
+    const accessForm = document.querySelector("#access-form");
+    const input = document.querySelector("#access-code");
+    let submittedCode = null;
+    const onSubmit = (event) => {
+      event.preventDefault();
+      submittedCode = input.value.trim() || null;
+      accessDialog.close();
+    };
+    const onClose = () => {
+      accessForm.removeEventListener("submit", onSubmit);
+      resolve(submittedCode);
+    };
+    accessForm.addEventListener("submit", onSubmit);
+    accessDialog.addEventListener("close", onClose, { once: true });
+    document.querySelector("#cancel-access").onclick = () => accessDialog.close();
+    input.value = "";
+    accessDialog.showModal();
+    input.focus();
+  });
+}
+
+async function sendAnalysis(payload) {
+  const headers = { "Content-Type": "application/json" };
+  if (inviteCode) headers.Authorization = `Bearer ${inviteCode}`;
+  return fetch("/api/v1/purchase-analyses/llm", {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+  });
+}
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   status.textContent = "Checking weather and asking the configured model…";
@@ -91,12 +126,14 @@ form.addEventListener("submit", async (event) => {
   };
 
   try {
-    const response = await fetch("/api/v1/purchase-analyses/llm", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
+    let response = await sendAnalysis(payload);
+    if (response.status === 401) {
+      inviteCode = await requestInviteCode();
+      if (!inviteCode) throw new Error("An invite code is required to analyze a deal.");
+      response = await sendAnalysis(payload);
+    }
     const body = await response.json();
+    if (response.status === 401) inviteCode = "";
     if (!response.ok) throw new Error(body.error || "Analysis could not be completed.");
     renderReport(body);
     status.textContent = "";

@@ -56,9 +56,24 @@ def _http_json(url: str, payload: dict, headers: dict[str, str]) -> dict:
 
 def _generate_with_provider(prompt: str) -> tuple[str, str, str]:
     provider = os.environ.get("GRAINIQ_LLM_PROVIDER", "ollama").strip().lower()
+    if provider == "auto":
+        configured_providers = [
+            candidate
+            for candidate, key_name in (
+                ("gemini", "GEMINI_API_KEY"),
+                ("openai", "OPENAI_API_KEY"),
+                ("anthropic", "ANTHROPIC_API_KEY"),
+            )
+            if os.environ.get(key_name)
+        ]
+        if len(configured_providers) > 1:
+            raise LLMProviderError(
+                "Multiple hosted LLM keys are configured. Set GRAINIQ_LLM_PROVIDER explicitly."
+            )
+        provider = configured_providers[0] if configured_providers else "ollama"
     if provider not in PROVIDERS:
         raise LLMProviderError(
-            "GRAINIQ_LLM_PROVIDER must be one of: ollama, openai, anthropic, gemini."
+            "GRAINIQ_LLM_PROVIDER must be auto, ollama, openai, anthropic, or gemini."
         )
 
     if provider == "ollama":
@@ -122,7 +137,7 @@ def _generate_with_provider(prompt: str) -> tuple[str, str, str]:
         key = os.environ.get("GEMINI_API_KEY")
         if not key:
             raise LLMProviderError("Set GEMINI_API_KEY to use the Google Gemini provider.")
-        model = os.environ.get("GRAINIQ_GEMINI_MODEL", "gemini-2.0-flash")
+        model = os.environ.get("GRAINIQ_GEMINI_MODEL", "gemini-2.5-flash")
         endpoint = os.environ.get(
             "GRAINIQ_GEMINI_URL",
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
