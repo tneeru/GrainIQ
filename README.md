@@ -7,7 +7,7 @@ GrainIQ is a turmeric wholesale-deal prototype for the Guntur/Warangal-to-Kanpur
 - Historical source- and destination-market prices are **LLM estimates, not verified market records**. Gemini uses Google Search grounding and the report shows returned source links; those links do not prove each estimate is accurate or provide a complete five-year mandi series. Ollama does not browse the web and is not used as a search provider.
 - Weather is fetched from the Open-Meteo forecast API and is clearly identified as **non-IMD**. Check the provider's current terms; commercial usage may require a separate license. It is short-range weather context, not a turmeric crop-yield or crop-suitability model. If weather is unavailable, the report marks it unknown and makes no weather-based adjustment.
 - Recommendations and weather interpretation are unvalidated, very-low-confidence decision support. Verify current quotes and market prices with suppliers and official mandi sources; do not use the report as the sole basis for a purchase.
-- Gemini is the default search-grounded provider and requires `GEMINI_API_KEY`. Set `GRAINIQ_LLM_PROVIDER=ollama` for local, no-cloud inference (without web search); hosted providers receive deal details. Optional `auto` selection uses a single configured hosted key and refuses to choose if multiple keys are present. No API keys are stored in the repository.
+- Gemini is the default search-grounded provider and requires `GEMINI_API_KEY`. It uses the Interactions API with `gemini-3.5-flash-lite` by default. Set `GRAINIQ_LLM_PROVIDER=ollama` for local, no-cloud inference (without web search); hosted providers receive deal details. Optional `auto` selection uses a single configured hosted key and refuses to choose if multiple keys are present. No API keys are stored in the repository.
 - Generated model output is written to a temporary file for validation and removed when analysis finishes. It is not persisted by the app.
 
 ## Run locally
@@ -58,7 +58,7 @@ GRAINIQ_LLM_PROVIDER=openai
 OPENAI_API_KEY=...
 ```
 
-Provider model names can be overridden with `GRAINIQ_OLLAMA_MODEL`, `GRAINIQ_OPENAI_MODEL`, `GRAINIQ_ANTHROPIC_MODEL`, or `GRAINIQ_GEMINI_MODEL`. Ollama's URL can be changed with `GRAINIQ_OLLAMA_URL`. Never commit API keys or paste them into source files.
+Provider model names can be overridden with `GRAINIQ_OLLAMA_MODEL`, `GRAINIQ_OPENAI_MODEL`, `GRAINIQ_ANTHROPIC_MODEL`, or `GRAINIQ_GEMINI_MODEL`. Ollama's URL can be changed with `GRAINIQ_OLLAMA_URL`; Gemini's Interactions API endpoint can be changed with `GRAINIQ_GEMINI_URL`. Never commit API keys or paste them into source files.
 
 The LLM is asked to estimate same-date source and destination prices for the previous five years, assess the supplied weather context, and return a recommendation. Gemini requests Google Search grounding and returns source links; if Gemini returns no grounding sources, the app refuses to produce a recommendation. Search may still fail to find exact dated prices, and the estimates are not official price records.
 

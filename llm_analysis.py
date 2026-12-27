@@ -27,6 +27,54 @@ DISCLAIMER = (
     "Prices may vary by source, variety, quality, quantity, timing, and location. "
     "Do not use this report as the sole basis for a purchase."
 )
+REPORT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "historical_comparables": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "year": {"type": "integer"},
+                    "source_price_estimate": {"type": "number"},
+                    "destination_price_estimate": {"type": "number"},
+                },
+                "required": [
+                    "year",
+                    "source_price_estimate",
+                    "destination_price_estimate",
+                ],
+            },
+        },
+        "source_price_estimate": {"type": "number"},
+        "destination_price_estimate": {"type": "number"},
+        "weather_assessment": {
+            "type": "object",
+            "properties": {
+                "classification": {
+                    "type": "string",
+                    "enum": ["supportive", "adverse", "uncertain"],
+                },
+                "summary": {"type": "string"},
+                "decision_impact": {"type": "string"},
+            },
+            "required": ["classification", "summary", "decision_impact"],
+        },
+        "recommendation": {
+            "type": "string",
+            "enum": ["BUY", "NEGOTIATE", "NO_BUY"],
+        },
+        "reason": {"type": "string"},
+    },
+    "required": [
+        "historical_comparables",
+        "source_price_estimate",
+        "destination_price_estimate",
+        "weather_assessment",
+        "recommendation",
+        "reason",
+    ],
+}
 
 
 class LLMAnalysisError(ValueError):
@@ -87,23 +135,37 @@ def _http_json(url: str, payload: dict, headers: dict[str, str]) -> dict:
     return result
 
 
-def _grounding_sources(candidate: dict) -> list[dict[str, str]]:
-    metadata = candidate.get("groundingMetadata")
-    chunks = metadata.get("groundingChunks") if isinstance(metadata, dict) else None
+def _interaction_text_and_sources(result: dict) -> tuple[str | None, list[dict[str, str]]]:
+    steps = result.get("steps")
+    if not isinstance(steps, list):
+        return None, []
+    text_parts = []
     sources = []
     seen_urls = set()
-    for chunk in chunks if isinstance(chunks, list) else []:
-        web = chunk.get("web") if isinstance(chunk, dict) else None
-        uri = web.get("uri") if isinstance(web, dict) else None
-        title = web.get("title") if isinstance(web, dict) else None
-        parsed = urlparse(uri) if isinstance(uri, str) else None
-        if parsed and parsed.scheme == "https" and parsed.hostname and uri not in seen_urls:
-            sources.append({
-                "title": title if isinstance(title, str) and title else parsed.hostname,
-                "url": uri,
-            })
-            seen_urls.add(uri)
-    return sources
+    for step in steps:
+        if not isinstance(step, dict) or step.get("type") != "model_output":
+            continue
+        content = step.get("content")
+        for part in content if isinstance(content, list) else []:
+            if not isinstance(part, dict):
+                continue
+            text = part.get("text")
+            if isinstance(text, str):
+                text_parts.append(text)
+            annotations = part.get("annotations")
+            for annotation in annotations if isinstance(annotations, list) else []:
+                if not isinstance(annotation, dict) or annotation.get("type") != "url_citation":
+                    continue
+                uri = annotation.get("url")
+                parsed = urlparse(uri) if isinstance(uri, str) else None
+                if parsed and parsed.scheme == "https" and parsed.hostname and uri not in seen_urls:
+                    title = annotation.get("title")
+                    sources.append({
+                        "title": title if isinstance(title, str) and title else parsed.hostname,
+                        "url": uri,
+                    })
+                    seen_urls.add(uri)
+    return "".join(text_parts), sources
 
 
 def _generate_with_provider(prompt: str) -> tuple[str, str, str, list[dict[str, str]]]:
@@ -190,31 +252,26 @@ def _generate_with_provider(prompt: str) -> tuple[str, str, str, list[dict[str, 
         key = os.environ.get("GEMINI_API_KEY")
         if not key:
             raise LLMProviderError("Set GEMINI_API_KEY to use the Google Gemini provider.")
-        model = os.environ.get("GRAINIQ_GEMINI_MODEL", "gemini-2.5-flash")
+        model = os.environ.get("GRAINIQ_GEMINI_MODEL", "gemini-3.5-flash-lite")
         endpoint = os.environ.get(
             "GRAINIQ_GEMINI_URL",
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            "https://generativelanguage.googleapis.com/v1/interactions",
         )
         result = _http_json(
-            f"{endpoint}?{urlencode({'key': key})}",
+            endpoint,
             {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"responseMimeType": "application/json"},
-                "tools": [{"google_search": {}}],
+                "model": model,
+                "input": prompt,
+                "response_format": {
+                    "type": "text",
+                    "mime_type": "application/json",
+                    "schema": REPORT_SCHEMA,
+                },
+                "tools": [{"type": "google_search"}],
             },
-            {},
+            {"x-goog-api-key": key, "Api-Revision": "2026-05-20"},
         )
-        candidates = result.get("candidates")
-        candidate = candidates[0] if isinstance(candidates, list) and candidates else None
-        response_content = candidate.get("content") if isinstance(candidate, dict) else None
-        parts = response_content.get("parts") if isinstance(response_content, dict) else None
-        content = "".join(
-            part.get("text", "")
-            for part in parts
-            if isinstance(part, dict) and isinstance(part.get("text"), str)
-        ) if isinstance(parts, list) else None
-        if isinstance(candidate, dict):
-            grounding_sources = _grounding_sources(candidate)
+        content, grounding_sources = _interaction_text_and_sources(result)
 
     if not isinstance(content, str) or not content.strip():
         raise LLMProviderError("The LLM provider returned no analysis.")

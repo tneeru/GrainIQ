@@ -125,13 +125,17 @@ class LlmAnalysisTests(unittest.TestCase):
             "openai": {"choices": [{"message": {"content": "{}"}}]},
             "anthropic": {"content": [{"type": "text", "text": "{}"}]},
             "gemini": {
-                "candidates": [{
-                    "content": {"parts": [{"text": "{}"}]},
-                    "groundingMetadata": {
-                        "groundingChunks": [{
-                            "web": {"uri": "https://data.gov.in/market-prices", "title": "Mandi data"}
-                        }]
-                    },
+                "steps": [{
+                    "type": "model_output",
+                    "content": [{
+                        "type": "text",
+                        "text": "{}",
+                        "annotations": [{
+                            "type": "url_citation",
+                            "url": "https://data.gov.in/market-prices",
+                            "title": "Mandi data",
+                        }],
+                    }],
                 }]
             },
         }
@@ -154,10 +158,22 @@ class LlmAnalysisTests(unittest.TestCase):
                 self.assertEqual(actual_provider, provider)
                 self.assertEqual(content, "{}")
                 if provider == "gemini":
+                    self.assertEqual(
+                        request.call_args.args[0],
+                        "https://generativelanguage.googleapis.com/v1/interactions",
+                    )
                     self.assertEqual(sources[0]["url"], "https://data.gov.in/market-prices")
                     self.assertEqual(
                         request.call_args.args[1]["tools"],
-                        [{"google_search": {}}],
+                        [{"type": "google_search"}],
+                    )
+                    self.assertEqual(
+                        request.call_args.args[1]["response_format"]["mime_type"],
+                        "application/json",
+                    )
+                    self.assertEqual(
+                        request.call_args.args[2],
+                        {"x-goog-api-key": "test", "Api-Revision": "2026-05-20"},
                     )
 
     def test_default_provider_is_search_grounded_gemini(self):
@@ -185,9 +201,9 @@ class LlmAnalysisTests(unittest.TestCase):
         self.assertIn("[redacted]", str(raised.exception))
 
     def test_provider_http_error_includes_provider_message(self):
-        provider_message = "models/gemini-2.5-flash is not available for generateContent"
+        provider_message = "models/gemini-3.5-flash-lite is not available for interactions"
         error = HTTPError(
-            "https://generativelanguage.googleapis.com/v1beta/models/test:generateContent",
+            "https://generativelanguage.googleapis.com/v1/interactions",
             404,
             "Not Found",
             None,
@@ -228,14 +244,19 @@ class LlmAnalysisTests(unittest.TestCase):
         self.assertEqual(report["grounding_sources"], sources)
 
     def test_auto_selects_one_hosted_provider_without_ambiguity(self):
-        response = {"candidates": [{"content": {"parts": [{"text": "{}"}]}}]}
         with patch.dict(os.environ, {
             "GRAINIQ_LLM_PROVIDER": "auto",
             "GEMINI_API_KEY": "test",
         }, clear=True):
-            with patch.object(llm_analysis, "_http_json", return_value=response):
-                provider, _model, content, _sources = llm_analysis._generate_with_provider("prompt")
+            with patch.object(llm_analysis, "_http_json", return_value={
+                "steps": [{
+                    "type": "model_output",
+                    "content": [{"type": "text", "text": "{}"}],
+                }]
+            }):
+                provider, model, content, _sources = llm_analysis._generate_with_provider("prompt")
         self.assertEqual(provider, "gemini")
+        self.assertEqual(model, "gemini-3.5-flash-lite")
         self.assertEqual(content, "{}")
 
         with patch.dict(os.environ, {
