@@ -37,6 +37,22 @@ class LLMProviderError(LLMAnalysisError):
     """Raised when the configured model is unavailable or returns unusable output."""
 
 
+def _http_error_message(error: HTTPError) -> str | None:
+    try:
+        payload = json.loads(error.read().decode("utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    provider_error = payload.get("error") if isinstance(payload, dict) else None
+    message = provider_error.get("message") if isinstance(provider_error, dict) else None
+    if not isinstance(message, str) or not message:
+        return None
+    for key_name in ("GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        secret = os.environ.get(key_name)
+        if secret:
+            message = message.replace(secret, "[redacted]")
+    return message[:300]
+
+
 def _http_json(url: str, payload: dict, headers: dict[str, str]) -> dict:
     request = Request(
         url,
@@ -55,8 +71,10 @@ def _http_json(url: str, payload: dict, headers: dict[str, str]) -> dict:
             404: "The configured model or API endpoint was not found.",
             429: "The provider quota or rate limit was exceeded.",
         }.get(error.code, "Check provider status and retry.")
+        provider_message = _http_error_message(error)
+        detail = f" Provider detail: {provider_message}" if provider_message else ""
         raise LLMProviderError(
-            f"The configured LLM provider returned HTTP {error.code}. {guidance}"
+            f"The configured LLM provider returned HTTP {error.code}. {guidance}{detail}"
         ) from error
     except (URLError, TimeoutError) as error:
         raise LLMProviderError(

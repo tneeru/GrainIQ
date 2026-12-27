@@ -167,14 +167,35 @@ class LlmAnalysisTests(unittest.TestCase):
 
     def test_provider_http_errors_show_status_without_exposing_request_url(self):
         request_url = "https://generativelanguage.googleapis.com/v1beta?key=do-not-leak"
-        error = HTTPError(request_url, 403, "Forbidden", None, io.BytesIO(b"denied"))
-        with patch.object(llm_analysis, "urlopen", side_effect=error):
-            with self.assertRaises(LLMAnalysisError) as raised:
-                llm_analysis._http_json(request_url, {}, {})
+        response_body = json.dumps({
+            "error": {
+                "message": "The API key do-not-leak was denied",
+                "status": "PERMISSION_DENIED",
+            }
+        }).encode()
+        error = HTTPError(request_url, 403, "Forbidden", None, io.BytesIO(response_body))
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "do-not-leak"}):
+            with patch.object(llm_analysis, "urlopen", side_effect=error):
+                with self.assertRaises(LLMAnalysisError) as raised:
+                    llm_analysis._http_json(request_url, {}, {})
 
         self.assertIn("HTTP 403", str(raised.exception))
         self.assertIn("API key restrictions", str(raised.exception))
         self.assertNotIn("do-not-leak", str(raised.exception))
+        self.assertIn("[redacted]", str(raised.exception))
+
+    def test_provider_http_error_includes_provider_message(self):
+        provider_message = "models/gemini-2.5-flash is not available for generateContent"
+        error = HTTPError(
+            "https://generativelanguage.googleapis.com/v1beta/models/test:generateContent",
+            404,
+            "Not Found",
+            None,
+            io.BytesIO(json.dumps({"error": {"message": provider_message}}).encode()),
+        )
+        with patch.object(llm_analysis, "urlopen", side_effect=error):
+            with self.assertRaisesRegex(LLMAnalysisError, provider_message):
+                llm_analysis._http_json(error.url, {}, {})
 
     def test_gemini_without_grounding_sources_cannot_recommend(self):
         with self.assertRaisesRegex(LLMAnalysisError, "returned no Google Search sources"):
