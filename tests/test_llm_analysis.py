@@ -122,7 +122,20 @@ class LlmAnalysisTests(unittest.TestCase):
     def test_supports_each_configured_llm_provider(self):
         provider_responses = {
             "ollama": {"message": {"content": "{}"}},
-            "openai": {"choices": [{"message": {"content": "{}"}}]},
+            "openai": {
+                "output": [{
+                    "type": "message",
+                    "content": [{
+                        "type": "output_text",
+                        "text": "{}",
+                        "annotations": [{
+                            "type": "url_citation",
+                            "url": "https://data.gov.in/market-prices",
+                            "title": "Mandi data",
+                        }],
+                    }],
+                }]
+            },
             "anthropic": {"content": [{"type": "text", "text": "{}"}]},
             "gemini": {
                 "steps": [{
@@ -157,6 +170,20 @@ class LlmAnalysisTests(unittest.TestCase):
                         actual_provider, _model, content, sources = llm_analysis._generate_with_provider("prompt")
                 self.assertEqual(actual_provider, provider)
                 self.assertEqual(content, "{}")
+                if provider == "openai":
+                    request_url, request_payload, request_headers = request.call_args.args
+                    self.assertEqual(request_url, "https://api.openai.com/v1/responses")
+                    self.assertEqual(request_payload["model"], "gpt-4.1-mini")
+                    self.assertEqual(request_payload["tools"], [{"type": "web_search"}])
+                    self.assertEqual(
+                        request_payload["text"]["format"]["type"],
+                        "json_schema",
+                    )
+                    self.assertEqual(
+                        request_headers,
+                        {"Authorization": "Bearer test"},
+                    )
+                    self.assertEqual(sources[0]["url"], "https://data.gov.in/market-prices")
                 if provider == "gemini":
                     self.assertEqual(
                         request.call_args.args[0],
@@ -176,9 +203,9 @@ class LlmAnalysisTests(unittest.TestCase):
                         {"x-goog-api-key": "test", "Api-Revision": "2026-05-20"},
                     )
 
-    def test_default_provider_is_search_grounded_gemini(self):
+    def test_default_provider_is_search_grounded_openai(self):
         with patch.dict(os.environ, {}, clear=True):
-            with self.assertRaisesRegex(LLMAnalysisError, "Set GEMINI_API_KEY"):
+            with self.assertRaisesRegex(LLMAnalysisError, "Set OPENAI_API_KEY"):
                 llm_analysis._generate_with_provider("prompt")
 
     def test_provider_http_errors_show_status_without_exposing_request_url(self):
@@ -214,11 +241,25 @@ class LlmAnalysisTests(unittest.TestCase):
                 llm_analysis._http_json(error.url, {}, {})
 
     def test_gemini_without_grounding_sources_cannot_recommend(self):
-        with self.assertRaisesRegex(LLMAnalysisError, "returned no Google Search sources"):
+        with self.assertRaisesRegex(LLMAnalysisError, "returned no web-search sources"):
             analyze_llm_purchase(
                 self.payload,
                 model_generator=lambda _prompt: (
                     "gemini",
+                    "test-model",
+                    json.dumps(model_response()),
+                    [],
+                ),
+                weather_fetcher=lambda _origin: None,
+                today=TODAY,
+            )
+
+    def test_openai_without_web_sources_cannot_recommend(self):
+        with self.assertRaisesRegex(LLMAnalysisError, "OpenAI returned no web-search sources"):
+            analyze_llm_purchase(
+                self.payload,
+                model_generator=lambda _prompt: (
+                    "openai",
                     "test-model",
                     json.dumps(model_response()),
                     [],
@@ -243,6 +284,22 @@ class LlmAnalysisTests(unittest.TestCase):
         self.assertEqual(report["data_status"], "search_grounded_llm_estimates")
         self.assertEqual(report["grounding_sources"], sources)
 
+    def test_openai_web_search_sources_are_in_the_report(self):
+        sources = [{"title": "AGMARKNET", "url": "https://data.gov.in/market-prices"}]
+        report = analyze_llm_purchase(
+            self.payload,
+            model_generator=lambda _prompt: (
+                "openai",
+                "gpt-4.1-mini",
+                json.dumps(model_response()),
+                sources,
+            ),
+            weather_fetcher=lambda _origin: None,
+            today=TODAY,
+        )
+        self.assertEqual(report["data_status"], "search_grounded_llm_estimates")
+        self.assertEqual(report["grounding_sources"], sources)
+
     def test_auto_selects_one_hosted_provider_without_ambiguity(self):
         with patch.dict(os.environ, {
             "GRAINIQ_LLM_PROVIDER": "auto",
@@ -258,6 +315,29 @@ class LlmAnalysisTests(unittest.TestCase):
         self.assertEqual(provider, "gemini")
         self.assertEqual(model, "gemini-3.5-flash-lite")
         self.assertEqual(content, "{}")
+
+        with patch.dict(os.environ, {
+            "GRAINIQ_LLM_PROVIDER": "auto",
+            "OPENAI_API_KEY": "test",
+        }, clear=True):
+            with patch.object(llm_analysis, "_http_json", return_value={
+                "output": [{
+                    "type": "message",
+                    "content": [{
+                        "type": "output_text",
+                        "text": "{}",
+                        "annotations": [{
+                            "type": "url_citation",
+                            "url": "https://example.com/source",
+                        }],
+                    }],
+                }]
+            }):
+                provider, model, content, sources = llm_analysis._generate_with_provider("prompt")
+        self.assertEqual(provider, "openai")
+        self.assertEqual(model, "gpt-4.1-mini")
+        self.assertEqual(content, "{}")
+        self.assertEqual(sources[0]["url"], "https://example.com/source")
 
         with patch.dict(os.environ, {
             "GRAINIQ_LLM_PROVIDER": "auto",

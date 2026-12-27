@@ -44,6 +44,7 @@ REPORT_SCHEMA = {
                     "source_price_estimate",
                     "destination_price_estimate",
                 ],
+                "additionalProperties": False,
             },
         },
         "source_price_estimate": {"type": "number"},
@@ -59,6 +60,7 @@ REPORT_SCHEMA = {
                 "decision_impact": {"type": "string"},
             },
             "required": ["classification", "summary", "decision_impact"],
+            "additionalProperties": False,
         },
         "recommendation": {
             "type": "string",
@@ -74,6 +76,7 @@ REPORT_SCHEMA = {
         "recommendation",
         "reason",
     ],
+    "additionalProperties": False,
 }
 
 
@@ -168,14 +171,47 @@ def _interaction_text_and_sources(result: dict) -> tuple[str | None, list[dict[s
     return "".join(text_parts), sources
 
 
+def _openai_text_and_sources(result: dict) -> tuple[str | None, list[dict[str, str]]]:
+    output = result.get("output")
+    if not isinstance(output, list):
+        return None, []
+    text_parts = []
+    sources = []
+    seen_urls = set()
+    for item in output:
+        if not isinstance(item, dict) or item.get("type") != "message":
+            continue
+        content = item.get("content")
+        for part in content if isinstance(content, list) else []:
+            if not isinstance(part, dict) or part.get("type") != "output_text":
+                continue
+            text = part.get("text")
+            if isinstance(text, str):
+                text_parts.append(text)
+            annotations = part.get("annotations")
+            for annotation in annotations if isinstance(annotations, list) else []:
+                if not isinstance(annotation, dict) or annotation.get("type") != "url_citation":
+                    continue
+                uri = annotation.get("url")
+                parsed = urlparse(uri) if isinstance(uri, str) else None
+                if parsed and parsed.scheme == "https" and parsed.hostname and uri not in seen_urls:
+                    title = annotation.get("title")
+                    sources.append({
+                        "title": title if isinstance(title, str) and title else parsed.hostname,
+                        "url": uri,
+                    })
+                    seen_urls.add(uri)
+    return "".join(text_parts), sources
+
+
 def _generate_with_provider(prompt: str) -> tuple[str, str, str, list[dict[str, str]]]:
-    provider = os.environ.get("GRAINIQ_LLM_PROVIDER", "gemini").strip().lower()
+    provider = os.environ.get("GRAINIQ_LLM_PROVIDER", "openai").strip().lower()
     if provider == "auto":
         configured_providers = [
             candidate
             for candidate, key_name in (
-                ("gemini", "GEMINI_API_KEY"),
                 ("openai", "OPENAI_API_KEY"),
+                ("gemini", "GEMINI_API_KEY"),
                 ("anthropic", "ANTHROPIC_API_KEY"),
             )
             if os.environ.get(key_name)
@@ -215,20 +251,25 @@ def _generate_with_provider(prompt: str) -> tuple[str, str, str, list[dict[str, 
         key = os.environ.get("OPENAI_API_KEY")
         if not key:
             raise LLMProviderError("Set OPENAI_API_KEY to use the OpenAI provider.")
-        model = os.environ.get("GRAINIQ_OPENAI_MODEL", "gpt-4o-mini")
+        model = os.environ.get("GRAINIQ_OPENAI_MODEL", "gpt-4.1-mini")
         result = _http_json(
-            os.environ.get("GRAINIQ_OPENAI_URL", "https://api.openai.com/v1/chat/completions"),
+            os.environ.get("GRAINIQ_OPENAI_URL", "https://api.openai.com/v1/responses"),
             {
                 "model": model,
-                "messages": [{"role": "user", "content": prompt}],
-                "response_format": {"type": "json_object"},
+                "input": prompt,
+                "tools": [{"type": "web_search"}],
+                "text": {
+                    "format": {
+                        "type": "json_schema",
+                        "name": "grainiq_purchase_analysis",
+                        "strict": True,
+                        "schema": REPORT_SCHEMA,
+                    },
+                },
             },
             {"Authorization": f"Bearer {key}"},
         )
-        choices = result.get("choices")
-        choice = choices[0] if isinstance(choices, list) and choices else None
-        message = choice.get("message") if isinstance(choice, dict) else None
-        content = message.get("content") if isinstance(message, dict) else None
+        content, grounding_sources = _openai_text_and_sources(result)
     elif provider == "anthropic":
         key = os.environ.get("ANTHROPIC_API_KEY")
         if not key:
@@ -512,9 +553,10 @@ def analyze_llm_purchase(
     grounding_sources = generated[3] if len(generated) == 4 else []
     if not isinstance(grounding_sources, list):
         raise LLMProviderError("The LLM provider returned invalid search-source metadata.")
-    if provider == "gemini" and not grounding_sources:
+    if provider in {"openai", "gemini"} and not grounding_sources:
+        provider_name = "OpenAI" if provider == "openai" else "Gemini"
         raise LLMProviderError(
-            "Gemini returned no Google Search sources. No recommendation was produced."
+            f"{provider_name} returned no web-search sources. No recommendation was produced."
         )
     expected_years = list(range(quote_date.year - 5, quote_date.year))
     with tempfile.TemporaryDirectory(prefix="grainiq-llm-analysis-") as temporary_dir:
@@ -530,7 +572,7 @@ def analyze_llm_purchase(
             "decision_impact": "No weather-based adjustment was made.",
         }
         report["reason"] += " Weather data was unavailable, so no weather-based adjustment was possible."
-    search_grounded = provider == "gemini" and bool(grounding_sources)
+    search_grounded = provider in {"openai", "gemini"} and bool(grounding_sources)
     analysis_id = hashlib.sha256(
         f"{quote_date.isoformat()}:{origin}:{quote:.2f}:{provider}:{model}".encode()
     ).hexdigest()[:16]

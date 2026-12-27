@@ -369,7 +369,7 @@ class GrainIQHandler(BaseHTTPRequestHandler):
         if parsed.path == "/healthz":
             self._send_json(200, {
                 "status": "ok",
-                "llm_provider": os.environ.get("GRAINIQ_LLM_PROVIDER", "gemini"),
+                "llm_provider": os.environ.get("GRAINIQ_LLM_PROVIDER", "openai"),
             })
             return
         if parsed.path == "/api/v1/market-summary":
