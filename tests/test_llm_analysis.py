@@ -71,7 +71,7 @@ class LlmAnalysisTests(unittest.TestCase):
         self.assertEqual(len(report["historical_comparables"]), 5)
         self.assertEqual(report["weather"]["status"], "available")
         self.assertEqual(report["data_status"], "llm_estimates_unverified")
-        self.assertIn("not retrieved or verified", report["disclaimer"])
+        self.assertIn("not verified market records", report["disclaimer"])
 
     def test_unavailable_weather_is_not_invented_by_model(self):
         def unavailable(_origin):
@@ -123,7 +123,16 @@ class LlmAnalysisTests(unittest.TestCase):
             "ollama": {"message": {"content": "{}"}},
             "openai": {"choices": [{"message": {"content": "{}"}}]},
             "anthropic": {"content": [{"type": "text", "text": "{}"}]},
-            "gemini": {"candidates": [{"content": {"parts": [{"text": "{}"}]}}]},
+            "gemini": {
+                "candidates": [{
+                    "content": {"parts": [{"text": "{}"}]},
+                    "groundingMetadata": {
+                        "groundingChunks": [{
+                            "web": {"uri": "https://data.gov.in/market-prices", "title": "Mandi data"}
+                        }]
+                    },
+                }]
+            },
         }
         env_by_provider = {
             "ollama": {},
@@ -139,10 +148,46 @@ class LlmAnalysisTests(unittest.TestCase):
                     **env_by_provider[provider],
                 }
                 with patch.dict(os.environ, environment, clear=True):
-                    with patch.object(llm_analysis, "_http_json", return_value=response):
-                        actual_provider, _model, content = llm_analysis._generate_with_provider("prompt")
+                    with patch.object(llm_analysis, "_http_json", return_value=response) as request:
+                        actual_provider, _model, content, sources = llm_analysis._generate_with_provider("prompt")
                 self.assertEqual(actual_provider, provider)
                 self.assertEqual(content, "{}")
+                if provider == "gemini":
+                    self.assertEqual(sources[0]["url"], "https://data.gov.in/market-prices")
+                    self.assertEqual(
+                        request.call_args.args[1]["tools"],
+                        [{"google_search": {}}],
+                    )
+
+    def test_gemini_without_grounding_sources_cannot_recommend(self):
+        with self.assertRaisesRegex(LLMAnalysisError, "returned no Google Search sources"):
+            analyze_llm_purchase(
+                self.payload,
+                model_generator=lambda _prompt: (
+                    "gemini",
+                    "test-model",
+                    json.dumps(model_response()),
+                    [],
+                ),
+                weather_fetcher=lambda _origin: None,
+                today=TODAY,
+            )
+
+    def test_gemini_grounding_sources_are_in_the_report(self):
+        sources = [{"title": "AGMARKNET", "url": "https://data.gov.in/market-prices"}]
+        report = analyze_llm_purchase(
+            self.payload,
+            model_generator=lambda _prompt: (
+                "gemini",
+                "test-model",
+                json.dumps(model_response()),
+                sources,
+            ),
+            weather_fetcher=lambda _origin: None,
+            today=TODAY,
+        )
+        self.assertEqual(report["data_status"], "search_grounded_llm_estimates")
+        self.assertEqual(report["grounding_sources"], sources)
 
     def test_auto_selects_one_hosted_provider_without_ambiguity(self):
         response = {"candidates": [{"content": {"parts": [{"text": "{}"}]}}]}
@@ -151,7 +196,7 @@ class LlmAnalysisTests(unittest.TestCase):
             "GEMINI_API_KEY": "test",
         }, clear=True):
             with patch.object(llm_analysis, "_http_json", return_value=response):
-                provider, _model, content = llm_analysis._generate_with_provider("prompt")
+                provider, _model, content, _sources = llm_analysis._generate_with_provider("prompt")
         self.assertEqual(provider, "gemini")
         self.assertEqual(content, "{}")
 

@@ -39,6 +39,22 @@ function renderReport(report) {
       `and ${report.destination_market} INR ${report.destination_price_estimate.toLocaleString()} per quintal.`,
     "result-copy",
   );
+  if (report.grounding_sources?.length) {
+    addText(result, "h3", "Google Search grounding sources");
+    const sources = document.createElement("ul");
+    sources.className = "weather-list";
+    report.grounding_sources.forEach((source) => {
+      const item = document.createElement("li");
+      const link = document.createElement("a");
+      link.href = source.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = source.title;
+      item.append(link);
+      sources.append(item);
+    });
+    result.append(sources);
+  }
 
   addText(result, "h3", "AI-estimated same-date price context");
   const table = document.createElement("table");
