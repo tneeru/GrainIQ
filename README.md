@@ -7,14 +7,14 @@ GrainIQ is a turmeric wholesale-deal prototype for the Guntur/Warangal-to-Kanpur
 - Historical source- and destination-market prices are **LLM estimates, not verified market records**. Gemini uses Google Search grounding and the report shows returned source links; those links do not prove each estimate is accurate or provide a complete five-year mandi series. Ollama does not browse the web and is not used as a search provider.
 - Weather is fetched from the Open-Meteo forecast API and is clearly identified as **non-IMD**. Check the provider's current terms; commercial usage may require a separate license. It is short-range weather context, not a turmeric crop-yield or crop-suitability model. If weather is unavailable, the report marks it unknown and makes no weather-based adjustment.
 - Recommendations and weather interpretation are unvalidated, very-low-confidence decision support. Verify current quotes and market prices with suppliers and official mandi sources; do not use the report as the sole basis for a purchase.
-- Ollama is the default, no-cloud provider. To use a hosted model, configure it explicitly; hosted providers receive deal details. Optional `auto` selection uses a single configured hosted key and refuses to choose if multiple keys are present. No API keys are stored in the repository.
+- Gemini is the default search-grounded provider and requires `GEMINI_API_KEY`. Set `GRAINIQ_LLM_PROVIDER=ollama` for local, no-cloud inference (without web search); hosted providers receive deal details. Optional `auto` selection uses a single configured hosted key and refuses to choose if multiple keys are present. No API keys are stored in the repository.
 - Generated model output is written to a temporary file for validation and removed when analysis finishes. It is not persisted by the app.
 
 ## Run locally
 
 Requires Python 3.10 or newer. The app itself has no third-party Python dependencies.
 
-For a local Ollama setup, install [Ollama](https://ollama.com/) and download the default model:
+For local Ollama inference, install [Ollama](https://ollama.com/) and download the model:
 
 ```bash
 ollama pull llama3.1:8b
@@ -23,10 +23,18 @@ ollama pull llama3.1:8b
 Make sure Ollama is running at `http://127.0.0.1:11434`, then start GrainIQ:
 
 ```bash
-python app.py
+GRAINIQ_LLM_PROVIDER=ollama python app.py
 ```
 
-Open <http://127.0.0.1:8000>. The UI currently supports turmeric, Guntur or Warangal as the source, and Kanpur as the destination. The quote is treated as already landed in Kanpur; do not add freight again.
+For the hosted search-grounded default, configure a Gemini API key before starting:
+
+```bash
+GEMINI_API_KEY=your-key python app.py
+```
+
+Then open <http://127.0.0.1:8000>.
+
+The UI currently supports turmeric, Guntur or Warangal as the source, and Kanpur as the destination. The quote is treated as already landed in Kanpur; do not add freight again.
 
 On Windows, `.\run-windows.ps1` starts the app after Python is installed. Start Ollama separately.
 

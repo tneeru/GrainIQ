@@ -74,7 +74,7 @@ def _grounding_sources(candidate: dict) -> list[dict[str, str]]:
 
 
 def _generate_with_provider(prompt: str) -> tuple[str, str, str, list[dict[str, str]]]:
-    provider = os.environ.get("GRAINIQ_LLM_PROVIDER", "ollama").strip().lower()
+    provider = os.environ.get("GRAINIQ_LLM_PROVIDER", "gemini").strip().lower()
     if provider == "auto":
         configured_providers = [
             candidate

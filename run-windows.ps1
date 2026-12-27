@@ -11,5 +11,8 @@ if ($LASTEXITCODE -ne 0) {
 
 Write-Host "Starting GrainIQ with live-data-safe mode (no simulated recommendations)."
 Write-Host "Open http://127.0.0.1:8000 in your browser. Press Ctrl+C to stop."
+if (-not $env:GRAINIQ_LLM_PROVIDER) {
+    $env:GRAINIQ_LLM_PROVIDER = "ollama"
+}
 python app.py
 exit $LASTEXITCODE

@@ -159,6 +159,11 @@ class LlmAnalysisTests(unittest.TestCase):
                         [{"google_search": {}}],
                     )
 
+    def test_default_provider_is_search_grounded_gemini(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(LLMAnalysisError, "Set GEMINI_API_KEY"):
+                llm_analysis._generate_with_provider("prompt")
+
     def test_gemini_without_grounding_sources_cannot_recommend(self):
         with self.assertRaisesRegex(LLMAnalysisError, "returned no Google Search sources"):
             analyze_llm_purchase(
