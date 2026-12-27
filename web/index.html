@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GrainIQ | Wholesale purchase check</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="page">
+    <header>
+      <p class="eyebrow">WHOLESALE SOURCING ASSISTANT</p>
+      <h1>Check a turmeric deal</h1>
+      <p>Compare a supplier's landed price in Kanpur with AI-estimated historical market context and the source-market weather forecast.</p>
+    </header>
+
+    <section class="notice" role="note">
+      <strong>AI estimates are not market records.</strong>
+      Prices and recommendations can be wrong. Verify the quote with suppliers and mandi data before buying.
+    </section>
+
+    <form id="analysis-form">
+      <label>
+        Source market
+        <select name="origin_market_id" required>
+          <option value="GUNTUR">Guntur</option>
+          <option value="WARANGAL">Warangal</option>
+        </select>
+      </label>
+      <label>
+        Destination
+        <input value="Kanpur" disabled>
+      </label>
+      <label>
+        Deal date
+        <input name="quote_date" id="quote-date" type="date" required>
+      </label>
+      <label>
+        Landed quote at Kanpur (INR per quintal)
+        <input name="quoted_price" type="number" min="0.01" step="0.01" required placeholder="e.g. 20500">
+      </label>
+      <button type="submit">Analyze deal</button>
+      <p id="status" role="status" aria-live="polite"></p>
+    </form>
+
+    <section id="result" aria-live="polite" hidden></section>
+    <footer>
+      LLM: configured on the server. Weather: Open-Meteo (non-IMD), when available and subject to its usage terms.
+      No uploaded or generated analysis is retained after the request.
+    </footer>
+  </main>
+  <script src="/app.js" defer></script>
+</body>
+</html>

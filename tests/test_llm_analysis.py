@@ -1,0 +1,167 @@
+import io
+import json
+import os
+import unittest
+from contextlib import nullcontext
+from datetime import date
+from unittest.mock import patch
+
+import llm_analysis
+from llm_analysis import LLMAnalysisError, analyze_llm_purchase
+
+
+TODAY = date(2026, 12, 27)
+
+
+def model_response():
+    return {
+        "historical_comparables": [
+            {
+                "year": year,
+                "source_price_estimate": 18000 + year - 2021,
+                "destination_price_estimate": 20500 + year - 2021,
+            }
+            for year in range(2021, 2026)
+        ],
+        "source_price_estimate": 19000,
+        "destination_price_estimate": 21500,
+        "weather_assessment": {
+            "classification": "adverse",
+            "summary": "Some rainfall risk.",
+            "decision_impact": "Potential supply pressure.",
+        },
+        "recommendation": "NEGOTIATE",
+        "reason": "The landed quote is close to the destination estimate.",
+    }
+
+
+class LlmAnalysisTests(unittest.TestCase):
+    def setUp(self):
+        self.payload = {
+            "origin_market_id": "GUNTUR",
+            "destination_market_id": "KANPUR",
+            "commodity_id": "TURMERIC",
+            "quote_date": TODAY.isoformat(),
+            "quoted_price": 21000,
+        }
+
+    def test_returns_unverified_five_year_comparison_and_landed_basis(self):
+        response = json.dumps(model_response())
+
+        def generate(prompt):
+            self.assertIn("already delivered to the destination", prompt)
+            self.assertIn("[2021, 2022, 2023, 2024, 2025]", prompt)
+            return "ollama", "test-model", response
+
+        weather = {
+            "provider": "Open-Meteo",
+            "official_imd": False,
+            "location": "Guntur",
+            "forecast": [],
+        }
+        report = analyze_llm_purchase(
+            self.payload,
+            model_generator=generate,
+            weather_fetcher=lambda _origin: weather,
+            today=TODAY,
+        )
+
+        self.assertEqual(report["decision"], "NEGOTIATE")
+        self.assertEqual(report["quote_basis"], "landed_at_destination")
+        self.assertEqual(len(report["historical_comparables"]), 5)
+        self.assertEqual(report["weather"]["status"], "available")
+        self.assertEqual(report["data_status"], "llm_estimates_unverified")
+        self.assertIn("not retrieved or verified", report["disclaimer"])
+
+    def test_unavailable_weather_is_not_invented_by_model(self):
+        def unavailable(_origin):
+            raise LLMAnalysisError("weather offline")
+
+        report = analyze_llm_purchase(
+            self.payload,
+            model_generator=lambda _prompt: ("ollama", "test-model", json.dumps(model_response())),
+            weather_fetcher=unavailable,
+            today=TODAY,
+        )
+
+        self.assertEqual(report["weather"]["status"], "unavailable")
+        self.assertEqual(report["weather"]["assessment"]["classification"], "uncertain")
+        self.assertIn("No weather-based adjustment", report["weather"]["assessment"]["decision_impact"])
+
+    def test_rejects_unknown_market_and_invalid_model_years(self):
+        with self.assertRaisesRegex(LLMAnalysisError, "Choose Guntur or Warangal"):
+            analyze_llm_purchase(
+                {**self.payload, "origin_market_id": "UNKNOWN"},
+                model_generator=lambda _prompt: self.fail("model must not be called"),
+                weather_fetcher=lambda _origin: None,
+                today=TODAY,
+            )
+
+        bad_report = model_response()
+        bad_report["historical_comparables"][0]["year"] = 2020
+        with self.assertRaisesRegex(LLMAnalysisError, "unexpected years"):
+            analyze_llm_purchase(
+                self.payload,
+                model_generator=lambda _prompt: ("ollama", "test-model", json.dumps(bad_report)),
+                weather_fetcher=lambda _origin: None,
+                today=TODAY,
+            )
+
+    def test_rejects_missing_current_market_estimate(self):
+        bad_report = model_response()
+        bad_report["destination_price_estimate"] = None
+        with self.assertRaisesRegex(LLMAnalysisError, "did not return a destination price"):
+            analyze_llm_purchase(
+                self.payload,
+                model_generator=lambda _prompt: ("ollama", "test-model", json.dumps(bad_report)),
+                weather_fetcher=lambda _origin: None,
+                today=TODAY,
+            )
+
+    def test_supports_each_configured_llm_provider(self):
+        provider_responses = {
+            "ollama": {"message": {"content": "{}"}},
+            "openai": {"choices": [{"message": {"content": "{}"}}]},
+            "anthropic": {"content": [{"type": "text", "text": "{}"}]},
+            "gemini": {"candidates": [{"content": {"parts": [{"text": "{}"}]}}]},
+        }
+        env_by_provider = {
+            "ollama": {},
+            "openai": {"OPENAI_API_KEY": "test"},
+            "anthropic": {"ANTHROPIC_API_KEY": "test"},
+            "gemini": {"GEMINI_API_KEY": "test"},
+        }
+
+        for provider, response in provider_responses.items():
+            with self.subTest(provider=provider):
+                environment = {
+                    "GRAINIQ_LLM_PROVIDER": provider,
+                    **env_by_provider[provider],
+                }
+                with patch.dict(os.environ, environment, clear=True):
+                    with patch.object(llm_analysis, "_http_json", return_value=response):
+                        actual_provider, _model, content = llm_analysis._generate_with_provider("prompt")
+                self.assertEqual(actual_provider, provider)
+                self.assertEqual(content, "{}")
+
+    def test_parses_non_imd_weather_forecast(self):
+        weather_payload = {
+            "daily": {
+                "time": ["2026-12-27"],
+                "precipitation_sum": [2.5],
+                "temperature_2m_min": [19],
+                "temperature_2m_max": [30],
+            }
+        }
+        response = io.BytesIO(json.dumps(weather_payload).encode())
+        with patch.object(llm_analysis, "urlopen", return_value=nullcontext(response)) as open_url:
+            weather = llm_analysis._fetch_weather("WARANGAL")
+
+        self.assertEqual(weather["provider"], "Open-Meteo")
+        self.assertFalse(weather["official_imd"])
+        self.assertEqual(weather["forecast"][0]["precipitation_mm"], 2.5)
+        self.assertIn("latitude=17.9689", open_url.call_args.args[0].full_url)
+
+
+if __name__ == "__main__":
+    unittest.main()

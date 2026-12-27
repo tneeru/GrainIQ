@@ -12,6 +12,7 @@ from statistics import mean, pstdev
 from urllib.parse import parse_qs, urlparse
 
 from csv_analysis import CsvAnalysisError, analyze_csv_exports
+from llm_analysis import LLMAnalysisError, LLMProviderError, analyze_llm_purchase
 
 
 ROOT = Path(__file__).resolve().parent
@@ -385,7 +386,11 @@ class GrainIQHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
-        if path not in {"/api/v1/purchase-analyses", "/api/v1/purchase-analyses/from-csv"}:
+        if path not in {
+            "/api/v1/purchase-analyses",
+            "/api/v1/purchase-analyses/from-csv",
+            "/api/v1/purchase-analyses/llm",
+        }:
             self.send_error(404)
             return
         try:
@@ -394,7 +399,14 @@ class GrainIQHandler(BaseHTTPRequestHandler):
             if length <= 0 or length > max_length:
                 raise InputError("Request body must be between 1 byte and 16 MB.")
             payload = json.loads(self.rfile.read(length))
-            if path.endswith("/from-csv"):
+            if path.endswith("/llm"):
+                try:
+                    self._send_json(200, analyze_llm_purchase(payload))
+                except LLMProviderError as error:
+                    self._send_json(503, {"error": str(error)})
+                except LLMAnalysisError as error:
+                    self._send_json(400, {"error": str(error)})
+            elif path.endswith("/from-csv"):
                 if not isinstance(payload, dict):
                     raise InputError("Request body must be a JSON object.")
                 raw_quote = payload.get("quoted_price")
