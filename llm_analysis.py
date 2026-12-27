@@ -47,8 +47,23 @@ def _http_json(url: str, payload: dict, headers: dict[str, str]) -> dict:
     try:
         with urlopen(request, timeout=45) as response:
             result = json.loads(response.read().decode("utf-8"))
-    except (HTTPError, URLError, TimeoutError, json.JSONDecodeError, UnicodeDecodeError) as error:
-        raise LLMProviderError("The configured LLM provider could not complete the request.") from error
+    except HTTPError as error:
+        guidance = {
+            400: "Check the selected model and provider request settings.",
+            401: "The API key was rejected; check that it is current and copied correctly.",
+            403: "Access was denied; check API key restrictions and project permissions.",
+            404: "The configured model or API endpoint was not found.",
+            429: "The provider quota or rate limit was exceeded.",
+        }.get(error.code, "Check provider status and retry.")
+        raise LLMProviderError(
+            f"The configured LLM provider returned HTTP {error.code}. {guidance}"
+        ) from error
+    except (URLError, TimeoutError) as error:
+        raise LLMProviderError(
+            "The configured LLM provider could not be reached (network error or timeout)."
+        ) from error
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise LLMProviderError("The LLM provider returned an invalid JSON response.") from error
     if not isinstance(result, dict):
         raise LLMProviderError("The LLM provider returned an invalid response.")
     return result

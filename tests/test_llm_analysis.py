@@ -4,6 +4,7 @@ import os
 import unittest
 from contextlib import nullcontext
 from datetime import date
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 import llm_analysis
@@ -163,6 +164,17 @@ class LlmAnalysisTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaisesRegex(LLMAnalysisError, "Set GEMINI_API_KEY"):
                 llm_analysis._generate_with_provider("prompt")
+
+    def test_provider_http_errors_show_status_without_exposing_request_url(self):
+        request_url = "https://generativelanguage.googleapis.com/v1beta?key=do-not-leak"
+        error = HTTPError(request_url, 403, "Forbidden", None, io.BytesIO(b"denied"))
+        with patch.object(llm_analysis, "urlopen", side_effect=error):
+            with self.assertRaises(LLMAnalysisError) as raised:
+                llm_analysis._http_json(request_url, {}, {})
+
+        self.assertIn("HTTP 403", str(raised.exception))
+        self.assertIn("API key restrictions", str(raised.exception))
+        self.assertNotIn("do-not-leak", str(raised.exception))
 
     def test_gemini_without_grounding_sources_cannot_recommend(self):
         with self.assertRaisesRegex(LLMAnalysisError, "returned no Google Search sources"):
